@@ -13,12 +13,14 @@ RULES.txt): every game has a latent growth rate and duration, staying
 power shows noisily in favorites share and session length, one-day spikes
 fade, and the kind of week shows in how the whole platform drifts.
 
-Each eligible game is described by 22 numbers -- the log-slope of its 14
+Each eligible game is described by 23 numbers -- the log-slope of its 14
 daily counts, recent-vs-early growth, favorites share, session length,
 age, current pace versus the pace needed to reach 100,000 visits, spike
 ratios, and a 30-day projection in which growth fades with an 8-day time
 constant -- plus interactions of growth with age, favorites and session
-length. A logistic regression fitted on the 12 public practice snapshots
+length, and the recent level of brand-new games (a new launch already
+pulling hundreds of visits a day is a different animal from one pulling
+tens, even at the same growth rate). A logistic regression fitted on the 12 public practice snapshots
 (2,325 eligible games, 68 breakouts; IRLS, L2 = 2) turns those numbers
 into a breakout probability. Games at P >= 0.22 are listed, likeliest
 first.
@@ -43,25 +45,31 @@ FEATURE_NAMES = (
     "spike_vs_median", "acceleration", "up_day_frac", "growth_x_new",
     "growth_x_fav", "growth_x_log_age", "growth_7d_minus_growth",
     "growth_x_session", "fav_x_session", "log_last3_x_growth",
-    "log_projected_total", "projected_ratio",
+    "log_projected_total", "projected_ratio", "new_x_log_last3",
 )
 MEAN = [
-    4.712229, 0.01549, 0.014791, 1.081104, 0.052467, 13.89871, 3.572775,
-    0.256344, -3.333877, 1.520381, 3.422177, 1.179185, 0.409529,
-    -0.001415, 0.00832, 0.066904, -0.000699, 0.023021, 0.867821,
-    0.101675, 8.949149, 0.211197,
+    4.713145, 0.015617, 0.014918, 1.080639,
+    0.052476, 13.896690, 3.572307, 0.256664,
+    -3.332952, 1.520348, 3.422036, 1.179382,
+    0.409782, -0.001281, 0.008413, 0.067206,
+    -0.000699, 0.023134, 0.867736, 0.102541,
+    8.950971, 0.213399, 1.434177,
 ]
 SCALE = [
-    1.546112, 0.081932, 0.140087, 1.931331, 0.029847, 7.748136, 1.581743,
-    0.436614, 1.578948, 2.663159, 6.472421, 0.482974, 0.173186, 0.047688,
-    0.049085, 0.273358, 0.108177, 0.12926, 0.8429, 0.478013, 1.344698,
-    1.16132,
+    1.546411, 0.082140, 0.140190, 1.931046,
+    0.029843, 7.747082, 1.581564, 0.436792,
+    1.579239, 2.662587, 6.471033, 0.482964,
+    0.173581, 0.048111, 0.049279, 0.273686,
+    0.108154, 0.129346, 0.842729, 0.479733,
+    1.347276, 1.165915, 2.508325,
 ]
 WEIGHTS = [
-    -4.996579, 0.280257, -0.362989, -0.24829, -0.356178, 0.528871,
-    0.532178, -0.586267, 0.034514, 0.294267, -0.026005, -1.313859,
-    0.476027, 0.204497, -0.314343, 0.153347, 0.142637, -0.046608,
-    -0.017246, -0.359038, 1.44231, 0.506234, -0.109922,
+    -5.977201, 0.551142, -0.172586, -0.186787,
+    -0.433960, 0.635033, 0.656529, -0.945647,
+    0.237503, 0.579277, -0.212749, -1.515036,
+    0.558703, 0.264795, -0.272665, 0.116919,
+    0.409611, -0.111041, -0.065664, -0.408385,
+    1.241325, 0.435290, -0.113776, -0.276350,
 ]
 
 CUTOFF = 0.22          # minimum breakout probability to list a game
@@ -143,6 +151,10 @@ def _describe(game):
         log_last3 * growth,
         math.log(visits + projected),
         (visits + projected) / TARGET_VISITS,
+        # Launch-burst level: how much daily volume a brand-new game is
+        # already pulling. A new game at hundreds of visits a day is a
+        # different animal from one at tens, even at the same growth rate.
+        is_new * log_last3,
     ]
 
 
@@ -174,7 +186,12 @@ def _shortlist(snapshot):
     for game in games:
         if game["visits"] >= ELIGIBLE_VISITS:
             continue
-        prob = _breakout_probability(_describe(game))
+        try:
+            prob = _breakout_probability(_describe(game))
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            # One malformed game must not sink the whole week: skip it.
+            # (The whole-case guard in main() stays as the last resort.)
+            continue
         if prob >= CUTOFF:
             ranked.append((prob, game["id"]))
     ranked.sort(key=lambda item: (-item[0], item[1]))
